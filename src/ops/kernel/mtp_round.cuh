@@ -32,8 +32,15 @@ __global__ void mtp_prepare_next_round_kernel(
         next_extents[row]        = next;
         const int steps          = k > 1 ? k - 1 : 1;
         for (int s = 0; s < steps; ++s) {
-            const int offset          = s * ar_step_stride + row;
-            const int position        = updated_frontiers[row] + s;
+            const int offset = s * ar_step_stride + row;
+            // A step past `next` is invalid: its append writes nothing and its draft is discarded,
+            // but its attention still reads the cache up to `position`. At the end of the context
+            // (frontier max_context - 1, or past it once the row is finished) frontier + s points
+            // past the last KV page, and that read faulted at random (cudaErrorIllegalAddress on a
+            // follow-up turn that ran into --max-context). Valid steps satisfy
+            // frontier + s < max_context - 1, so the clamp only moves invalid ones.
+            int position = updated_frontiers[row] + s;
+            position     = position < max_context - 1 ? position : max_context - 1;
             ar_positions[offset]      = position;
             ar_rope_positions[offset] = position + rope_deltas[row];
             ar_valid_columns[offset]  = s + 1 < next ? 1 : 0;
